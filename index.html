@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Тест Stateless Авторизации ВК</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Подключаем официальный VK Bridge -->
+    <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+        .log-container { max-height: 250px; overflow-y: auto; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-900 h-screen flex flex-col">
+
+    <div class="p-4 bg-blue-600 text-white shadow-md">
+        <h1 class="text-xl font-bold">VK App Test</h1>
+        <p class="text-sm opacity-80">Бескуковая авторизация</p>
+    </div>
+
+    <div class="p-4 flex-grow flex flex-col gap-4">
+        
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+            <h2 class="font-semibold mb-2">Шаг 1: Репост истории</h2>
+            <p class="text-sm text-gray-600 mb-4">Нажмите кнопку ниже, чтобы вызвать нативный экран публикации истории. После успешной публикации приложение отправит запрос на "сервер".</p>
+            <button id="repostBtn" class="w-full bg-blue-500 hover:bg-blue-600 active:bg-blue-700 text-white font-semibold py-3 px-4 rounded-lg transition-colors">
+                Поделиться историей
+            </button>
+        </div>
+
+        <div id="rewardCard" class="hidden bg-green-100 p-4 rounded-xl shadow-sm border border-green-200 text-center transition-all">
+            <h2 class="font-bold text-green-800 text-lg">🎉 Товар получен!</h2>
+            <p class="text-sm text-green-700 mt-1">Сервер проверил вашу подпись (sign) и выдал награду.</p>
+            <div class="mt-3 p-3 bg-white rounded font-mono text-green-900 font-bold border border-green-300">
+                PROMO-VK-2026
+            </div>
+        </div>
+
+        <div class="flex-grow flex flex-col bg-gray-900 rounded-xl overflow-hidden shadow-inner mt-2">
+            <div class="bg-gray-800 px-3 py-2 text-xs text-gray-400 font-mono flex justify-between items-center">
+                <span>System Logs</span>
+                <button id="clearLogsBtn" class="text-gray-500 hover:text-white">Очистить</button>
+            </div>
+            <div id="logs" class="log-container p-3 text-xs font-mono text-green-400 flex-grow space-y-1">
+                <!-- Логи будут здесь -->
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        const bridge = vkBridge.default;
+        const logsEl = document.getElementById('logs');
+        const repostBtn = document.getElementById('repostBtn');
+        const rewardCard = document.getElementById('rewardCard');
+
+        // Функция для вывода логов на экран
+        function log(message, type = 'info') {
+            const el = document.createElement('div');
+            el.className = type === 'error' ? 'text-red-400' : (type === 'warn' ? 'text-yellow-400' : 'text-green-400');
+            const time = new Date().toLocaleTimeString();
+            el.innerHTML = `<span class="text-gray-500">[${time}]</span> ${message}`;
+            logsEl.appendChild(el);
+            logsEl.scrollTop = logsEl.scrollHeight;
+            console.log(message);
+        }
+
+        document.getElementById('clearLogsBtn').addEventListener('click', () => { logsEl.innerHTML = ''; });
+
+        // 1. Инициализация моста
+        log('Инициализация VK Bridge...');
+        bridge.send('VKWebAppInit')
+            .then(() => log('VK Bridge успешно инициализирован.'))
+            .catch(e => log('Ошибка инициализации: ' + e, 'error'));
+
+        // 2. Получение параметров запуска (ЗАМЕНА КУКАМ)
+        // Берем все что после '?' в ссылке iframe
+        let launchParams = window.location.search.slice(1); 
+        
+        if (!launchParams) {
+            log('Запущено вне ВК. Используем мок-данные.', 'warn');
+            launchParams = "vk_user_id=123456&vk_app_id=777777&vk_ts=1710000000&sign=mock_signature";
+        } else {
+            log('Параметры запуска получены. Длина: ' + launchParams.length);
+        }
+
+        // 3. Обработка клика
+        repostBtn.addEventListener('click', async () => {
+            log('Вызов окна историй...');
+            repostBtn.disabled = true;
+            repostBtn.classList.add('opacity-50');
+
+            try {
+                // Вызываем окно публикации (используем тестовую картинку)
+                const data = await bridge.send("VKWebAppShowStoryBox", {
+                    background_type: "image",
+                    url: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1080&h=1920&fit=crop"
+                });
+
+                log('Ответ от окна историй: ' + JSON.stringify(data));
+
+                // Если юзер реально опубликовал (событие publish или shared)
+                // Примечание: поведение может немного отличаться на iOS/Android/Web, 
+                // поэтому проверяем отсутствие ошибки и наличие результата
+                log('✅ История опубликована! Идем за наградой...');
+                claimReward();
+
+            } catch (error) {
+                log('❌ Ошибка или отмена: ' + JSON.stringify(error), 'error');
+                
+                // ДЛЯ ТЕСТА: Если мы сидим не в ВК (например, смотрим превью артефакта), 
+                // мост выдаст ошибку, но мы все равно продолжим, чтобы показать логику запроса.
+                if (error.error_type === 'client_error') {
+                    log('Имитируем успех для теста...', 'warn');
+                    claimReward();
+                }
+            } finally {
+                repostBtn.disabled = false;
+                repostBtn.classList.remove('opacity-50');
+            }
+        });
+
+        // 4. Отправка "без куков" на сервер
+        function claimReward() {
+            log('Отправляем POST запрос к API...');
+            
+            // ВАЖНО: Мы передаем launchParams в заголовке Authorization
+            const headersInfo = `{ "Authorization": "Bearer ${launchParams.substring(0, 30)}..." }`;
+            log(`Заголовки запроса: ${headersInfo}`, 'warn');
+
+            // Имитация fetch запроса к вашему PHP бэкенду
+            setTimeout(() => {
+                log('API ответ: {"status": "success", "message": "Подпись верна"}');
+                rewardCard.classList.remove('hidden');
+            }, 1500);
+            
+            /*
+            // Реальный код выглядел бы так:
+            fetch('https://ваш-домен.ru/api/get_reward.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${launchParams}` // <--- Вот магия!
+                },
+                body: JSON.stringify({ action: 'story_posted' })
+            })
+            .then(res => res.json())
+            .then(data => {
+                if(data.status === 'success') {
+                    rewardCard.classList.remove('hidden');
+                }
+            });
+            */
+        }
+    </script>
+</body>
+</html>
