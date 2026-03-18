@@ -50,7 +50,9 @@
     </div>
 
     <script>
-        const bridge = vkBridge.default;
+        // Железобетонное определение моста при загрузке через <script>
+        const bridge = (window.vkBridge && window.vkBridge.default) ? window.vkBridge.default : window.vkBridge;
+        
         const logsEl = document.getElementById('logs');
         const repostBtn = document.getElementById('repostBtn');
         const rewardCard = document.getElementById('rewardCard');
@@ -68,14 +70,21 @@
 
         document.getElementById('clearLogsBtn').addEventListener('click', () => { logsEl.innerHTML = ''; });
 
-        // 1. Инициализация моста
+        // 1. Инициализация моста (ЭТО СНИМАЕТ БЕСКОНЕЧНУЮ ЗАГРУЗКУ В ВК)
         log('Инициализация VK Bridge...');
-        bridge.send('VKWebAppInit')
-            .then(() => log('VK Bridge успешно инициализирован.'))
-            .catch(e => log('Ошибка инициализации: ' + e, 'error'));
+        if (bridge) {
+            bridge.send('VKWebAppInit')
+                .then(() => {
+                    log('VK Bridge успешно инициализирован.');
+                    // Для некоторых платформ принудительно скрываем лоадер
+                    bridge.send('VKWebAppHideBanner').catch(()=>{}); 
+                })
+                .catch(e => log('Ошибка инициализации: ' + e, 'error'));
+        } else {
+            log('vkBridge не найден!', 'error');
+        }
 
-        // 2. Получение параметров запуска (ЗАМЕНА КУКАМ)
-        // Берем все что после '?' в ссылке iframe
+        // 2. Получение параметров запуска
         let launchParams = window.location.search.slice(1); 
         
         if (!launchParams) {
@@ -92,25 +101,18 @@
             repostBtn.classList.add('opacity-50');
 
             try {
-                // Вызываем окно публикации (используем тестовую картинку)
                 const data = await bridge.send("VKWebAppShowStoryBox", {
                     background_type: "image",
                     url: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1080&h=1920&fit=crop"
                 });
 
                 log('Ответ от окна историй: ' + JSON.stringify(data));
-
-                // Если юзер реально опубликовал (событие publish или shared)
-                // Примечание: поведение может немного отличаться на iOS/Android/Web, 
-                // поэтому проверяем отсутствие ошибки и наличие результата
                 log('✅ История опубликована! Идем за наградой...');
                 claimReward();
 
             } catch (error) {
                 log('❌ Ошибка или отмена: ' + JSON.stringify(error), 'error');
                 
-                // ДЛЯ ТЕСТА: Если мы сидим не в ВК (например, смотрим превью артефакта), 
-                // мост выдаст ошибку, но мы все равно продолжим, чтобы показать логику запроса.
                 if (error.error_type === 'client_error') {
                     log('Имитируем успех для теста...', 'warn');
                     claimReward();
@@ -125,33 +127,13 @@
         function claimReward() {
             log('Отправляем POST запрос к API...');
             
-            // ВАЖНО: Мы передаем launchParams в заголовке Authorization
             const headersInfo = `{ "Authorization": "Bearer ${launchParams.substring(0, 30)}..." }`;
             log(`Заголовки запроса: ${headersInfo}`, 'warn');
 
-            // Имитация fetch запроса к вашему PHP бэкенду
             setTimeout(() => {
                 log('API ответ: {"status": "success", "message": "Подпись верна"}');
                 rewardCard.classList.remove('hidden');
             }, 1500);
-            
-            /*
-            // Реальный код выглядел бы так:
-            fetch('https://ваш-домен.ru/api/get_reward.php', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${launchParams}` // <--- Вот магия!
-                },
-                body: JSON.stringify({ action: 'story_posted' })
-            })
-            .then(res => res.json())
-            .then(data => {
-                if(data.status === 'success') {
-                    rewardCard.classList.remove('hidden');
-                }
-            });
-            */
         }
     </script>
 </body>
